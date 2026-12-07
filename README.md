@@ -42,7 +42,7 @@ The official package manager, lockfile resolver, and registry client for the **F
 # In the fpm repository
 uv sync
 source .venv/bin/activate
-fpm --help
+fnpm --help
 ```
 
 ### Core Commands
