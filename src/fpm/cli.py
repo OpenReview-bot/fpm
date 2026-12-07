@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.metadata as importlib_metadata
 import json
 import os
 import sys
@@ -27,18 +28,41 @@ from fpm.validator.compiler_hook import run_compiler_check
 from fpm.validator.package_check import run_preflight_audit
 
 
-def detect_distribution_version() -> str:
-    """Version of the installed package manager, whichever name it was published under.
+def _provides_the_fpm_cli(dist: importlib_metadata.Distribution) -> bool:
+    """True when this distribution ships this CLI's console script, so it is ours.
 
-    The distribution was renamed from ``fpm`` to ``fnpm``; try the new name first so a
-    wheel installed under either name reports its real version, and fall back to a
-    literal when the package is only being used from a source checkout.
+    Owning the ``fpm`` module name is not enough: the bare name ``fpm`` on PyPI belongs to
+    the Fortran Package Manager, whose wheel also installs a top-level ``fpm`` package
+    (failure lesson FL-029). Its console script is ``fpm:main``, ours is ``fpm.cli:cli``.
     """
-    for dist_name in ("fnpm", "fpm"):
+    return any(
+        entry_point.group == "console_scripts" and entry_point.value.startswith("fpm.cli:")
+        for entry_point in dist.entry_points
+    )
+
+
+def detect_distribution_version() -> str:
+    """Version of the installed package manager that actually provides the ``fpm`` module.
+
+    The distribution was renamed from ``fpm`` to ``fnpm``, so both names are candidates,
+    in addition to whatever ``packages_distributions`` maps the ``fpm`` module to. An
+    editable install does not always appear in that mapping, which is why the two known
+    names are always tried. A candidate only counts when it ships this CLI's console
+    script, which keeps a namesake distribution from being reported as our version.
+    Falls back to a literal when the package is only being used from a source checkout.
+    """
+    candidates = list(importlib_metadata.packages_distributions().get("fpm", []))
+    for known_name in ("fnpm", "fpm"):
+        if known_name not in candidates:
+            candidates.append(known_name)
+    for dist_name in candidates:
         try:
-            return distribution_version(dist_name)
+            dist = importlib_metadata.distribution(dist_name)
+            installed_version = distribution_version(dist_name)
         except PackageNotFoundError:
             continue
+        if _provides_the_fpm_cli(dist):
+            return installed_version
     return "unknown"
 
 
