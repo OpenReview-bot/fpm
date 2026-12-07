@@ -197,6 +197,17 @@ def install(ctx: click.Context, frozen: bool, registry: str | None) -> None:
     _do_install(cwd, manifest, registry_url=registry, frozen=frozen, as_json=as_json)
 
 
+def _declares_registry_dependency(manifest: Manifest) -> bool:
+    """True when a dependency has to come from a registry rather than a path or git source."""
+    for dep_spec in manifest.dependencies.values():
+        if isinstance(dep_spec, (PathDependency, GitDependency)):
+            continue
+        if isinstance(dep_spec, dict) and ("path" in dep_spec or "git" in dep_spec):
+            continue
+        return True
+    return False
+
+
 def _do_install(
     project_root: Path,
     manifest: Manifest,
@@ -223,8 +234,15 @@ def _do_install(
     # fallback pointed at <project>/tests/fixtures/mock_registry, a path that only exists
     # in this repository's own checkout, so a real project failed with a misleading
     # "package not found in registry" instead of being told to configure one.
+    #
+    # A project whose dependencies are all paths or git sources needs no registry at all,
+    # so the check is limited to manifests that actually declare a registry dependency.
+    # Otherwise a no-op install, and `remove` of the last registry dependency, would fail.
+    # With no registry configured the provider itself reports FPM-E303 on any lookup, so a
+    # dependency that slips past this check still fails loudly instead of resolving against
+    # a built-in path.
     reg_src = registry_url or os.environ.get("FPM_REGISTRY_URL")
-    if not reg_src:
+    if not reg_src and _declares_registry_dependency(manifest):
         err = RegistryNotConfiguredError({"project_root": str(project_root)})
         _print_output(err.to_dict(), as_json, f"Error [{err.code}]: {err.message}")
         sys.exit(1)
