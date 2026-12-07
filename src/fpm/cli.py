@@ -13,6 +13,7 @@ import click
 from fpm.errors import (
     FpmError,
     FrozenLockfileOutOfSyncError,
+    RegistryNotConfiguredError,
 )
 from fpm.models.lockfile import LockedPackage, Lockfile
 from fpm.models.manifest import GitDependency, Manifest, PackageMetadata, PathDependency
@@ -218,10 +219,15 @@ def _do_install(
                 }
             )
 
-    # Resolve registry
-    reg_src = (
-        registry_url or os.environ.get("FPM_REGISTRY_URL") or (project_root / "tests" / "fixtures" / "mock_registry")
-    )
+    # Resolve registry. Only an explicit --registry or FPM_REGISTRY_URL counts: the old
+    # fallback pointed at <project>/tests/fixtures/mock_registry, a path that only exists
+    # in this repository's own checkout, so a real project failed with a misleading
+    # "package not found in registry" instead of being told to configure one.
+    reg_src = registry_url or os.environ.get("FPM_REGISTRY_URL")
+    if not reg_src:
+        err = RegistryNotConfiguredError({"project_root": str(project_root)})
+        _print_output(err.to_dict(), as_json, f"Error [{err.code}]: {err.message}")
+        sys.exit(1)
     cache = GlobalCache()
     provider = StaticRegistryProvider(reg_src, cache=cache)
     current_engine = os.environ.get("FUNNELSCRIPT_VERSION", "0.4.0")
